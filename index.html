@@ -189,7 +189,19 @@ import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, onAut
 import { getFirestore, collection, doc, addDoc, updateDoc, deleteDoc, getDoc, setDoc, onSnapshot, query, orderBy, serverTimestamp }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-const CATEGORIES = ["청년 공간", "청년 정책", "공모전·대외활동", "행사·프로그램", "기타"];
+const CATEGORIES = ["청년 공간", "청년 정책", "공모전·대외활동", "행사·프로그램", "센터", "기타"];
+// 카테고리별 색깔 [진한 색, 연한 배경색]
+const COLORS = {
+  "청년 공간": ["#2563a8", "#e2edf8"],
+  "청년 정책": ["#7a4bb0", "#efe7f8"],
+  "공모전·대외활동": ["#c2571a", "#fbeadf"],
+  "행사·프로그램": ["#b8336a", "#fae4ee"],
+  "센터": ["#2f6b4f", "#e3efe8"],
+  "기타": ["#6b6b6b", "#eeeeee"],
+  "⭐ 즐겨찾기": ["#c48a00", "#fdf3d6"],
+  "전체": ["#333333", "#e4e1d8"],
+};
+const color = (c) => COLORS[c] || COLORS["기타"];
 const DEFAULT_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash"];
 
 const $ = (id) => document.getElementById(id);
@@ -252,7 +264,9 @@ function renderTabs() {
   const tabs = ["전체", "⭐ 즐겨찾기", ...CATEGORIES];
   $("tabs").innerHTML = tabs.map(t => {
     const n = t === "전체" ? items.length : t === "⭐ 즐겨찾기" ? items.filter(i => i.favorite).length : items.filter(i => i.category === t).length;
-    return `<button class="tab ${t === currentTab ? "on" : ""}" data-tab="${esc(t)}">${esc(t)} ${n}</button>`;
+    const [dk, lt] = color(t);
+    const style = t === currentTab ? `background:${dk};border-color:${dk};color:#fff` : `color:${dk};border-color:${lt};background:#fff`;
+    return `<button class="tab" style="${style}" data-tab="${esc(t)}">${esc(t)} ${n}</button>`;
   }).join("");
   $("tabs").querySelectorAll(".tab").forEach(b => b.onclick = () => { currentTab = b.dataset.tab; render(); });
 }
@@ -299,10 +313,11 @@ function cardHTML(i) {
   const date = i.createdAt?.toDate ? i.createdAt.toDate().toLocaleDateString("ko-KR") : "";
   const img = /^https:\/\//.test(i.image || "")
     ? `<img src="${esc(i.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : "";
-  return `<article class="card" data-id="${i.id}">
+  const [dk, lt] = color(i.category);
+  return `<article class="card" data-id="${i.id}" style="border-top:4px solid ${dk}">
     ${img}
     <div class="body">
-      <div class="meta"><span class="badge">${esc(i.category || "기타")}</span><span>${date}</span></div>
+      <div class="meta"><span class="badge" style="background:${lt};color:${dk}">${esc(i.category || "기타")}</span><span>${date}</span></div>
       <h3><a href="${esc(i.url)}" target="_blank" rel="noopener">${esc(i.title || i.url)}</a></h3>
       ${lines.length ? `<ul class="summary">${lines.map(l => `<li>${esc(l.replace(/^[-•·]\s*/, ""))}</li>`).join("")}</ul>` : ""}
       ${i.memo ? `<div class="memo">📝 ${esc(i.memo)}</div>` : ""}
@@ -392,7 +407,7 @@ async function askGemini(url) {
 {
   "title": "페이지의 핵심 제목 (한국어, 40자 이내)",
   "summary": ["핵심 내용 1 (대상·지원 내용 등)", "핵심 내용 2 (기간·마감일·장소 등)", "핵심 내용 3 (신청 방법 등)"],
-  "category": "${CATEGORIES.join('" | "')}" 중 하나,
+  "category": "${CATEGORIES.join('" | "')}" 중 하나 ("센터"는 서울청년센터 성북 관련 정보),
   "tags": ["짧은 태그", "2~4개"],
   "image": "페이지의 대표 이미지(og:image) 주소, 모르면 빈 문자열"
 }
