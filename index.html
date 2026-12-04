@@ -551,6 +551,96 @@ ${url ? `이 ${where} 페이지를 읽어: ${url}` : `구글 검색으로 "${kw}
 {"sourceUrl": "실제로 읽은 페이지 주소", "items": [{"title": "", "date": "", "info": "", "link": ""}]}`;
 }
 
+$("search").oninput = render;
+const itemRef = (id) => doc(db, "users", user.uid, "items", id);
+
+/* ---------- 추가 / 수정 ---------- */
+$("fCategory").innerHTML = CATEGORIES.map(c => `<option>${c}</option>`).join("");
+$("addBtn").onclick = () => openItem(null);
+$("cancelItem").onclick = () => closeModal("itemModal");
+
+function openItem(it) {
+  editingId = it?.id || null;
+  $("itemModalTitle").textContent = it ? "정보 수정" : "정보 추가";
+  $("fUrl").value = it?.url || "";
+  $("fTitle").value = it?.title || "";
+  $("fSummary").value = it?.summary || "";
+  $("fCategory").value = it?.category || (CATEGORIES.includes(currentTab) ? currentTab : "기타");
+  $("fTags").value = (it?.tags || []).join(", ");
+  $("fMemo").value = it?.memo || "";
+  $("fImage").value = it?.image || "";
+  $("fWatch").value = it?.watchUrl || "";
+  $("fKeyword").value = it?.watchKeyword || "";
+  $("fWatchOn").checked = it ? isOn(it) : true;
+  $("fFav").checked = !!it?.favorite;
+  show($("autoStatus"), false);
+  show($("itemModal"));
+  if (!it) setTimeout(() => $("fUrl").focus(), 50);
+}
+
+$("saveItem").onclick = async () => {
+  const url = $("fUrl").value.trim();
+  if (!url) return setStatus("autoStatus", "링크를 입력해 주세요.", true);
+  const data = {
+    url,
+    title: $("fTitle").value.trim(),
+    summary: $("fSummary").value.trim(),
+    category: $("fCategory").value,
+    tags: $("fTags").value.split(",").map(s => s.trim().replace(/^#/, "")).filter(Boolean),
+    memo: $("fMemo").value.trim(),
+    image: $("fImage").value.trim(),
+    watchUrl: $("fWatch").value.trim(),
+    watchKeyword: $("fKeyword").value.trim(),
+    watchOn: $("fWatchOn").checked,
+    favorite: $("fFav").checked,
+  };
+  $("saveItem").disabled = true;
+  try {
+    if (editingId) await updateDoc(itemRef(editingId), data);
+    else await addDoc(collection(db, "users", user.uid, "items"), { ...data, createdAt: serverTimestamp() });
+    closeModal("itemModal");
+  } catch (e) { setStatus("autoStatus", "저장 오류: " + (e.code || e.message), true); }
+  $("saveItem").disabled = false;
+};
+
+/* ---------- 제미나이 자동 채우기 ---------- */
+$("autoBtn").onclick = async () => {
+  const url = $("fUrl").value.trim();
+  if (!/^https?:\/\//.test(url)) return setStatus("autoStatus", "http:// 또는 https://로 시작하는 링크를 넣어 주세요.", true);
+  if (!settings.geminiKey) return setStatus("autoStatus", "먼저 ⚙️ 설정에서 제미나이 API 키를 저장해 주세요.", true);
+
+  $("autoBtn").disabled = true;
+  setStatus("autoStatus", "페이지를 읽고 요약하는 중이에요… (10~20초 걸릴 수 있어요)");
+  try {
+    const r = await askGemini(url);
+    if (r.title) $("fTitle").value = r.title;
+    if (r.summary) $("fSummary").value = Array.isArray(r.summary) ? r.summary.join("\n") : r.summary;
+    if (CATEGORIES.includes(r.category)) $("fCategory").value = r.category;
+    if (Array.isArray(r.tags) && !$("fTags").value.trim()) $("fTags").value = r.tags.join(", ");
+    if (r.image && /^https:\/\//.test(r.image)) $("fImage").value = r.image;
+    setStatus("autoStatus", "자동으로 채웠어요. 확인하고 고쳐서 저장하세요.");
+  } catch (e) {
+    setStatus("autoStatus", e.message, true);
+  }
+  $("autoBtn").disabled = false;
+};
+
+async function askGemini(url) {
+  const prompt = `다음 링크의 페이지를 읽고, 청년 정보 아카이브에 저장할 정보를 정리해 줘.
+링크: ${url}
+
+아래 JSON 형식으로만 답해. 다른 말은 쓰지 마.
+{
+  "title": "페이지의 핵심 제목 (한국어, 40자 이내)",
+  "summary": ["핵심 내용 1 (대상·지원 내용 등)", "핵심 내용 2 (기간·마감일·장소 등)", "핵심 내용 3 (신청 방법 등)"],
+  "category": "${CATEGORIES.join('" | "')}" 중 하나 ("센터"는 서울청년센터 성북 관련 정보),
+  "tags": ["짧은 태그", "2~4개"],
+  "image": "페이지의 대표 이미지(og:image) 주소, 모르면 빈 문자열"
+}
+페이지를 읽을 수 없으면 {"error": "읽을 수 없음"} 이라고만 답해.`;
+  return callGemini(prompt);
+}
+
 async function callGemini(prompt, tools = [{ url_context: {} }]) {
   const models = settings.model ? [settings.model] : DEFAULT_MODELS;
   let lastErr = "";
