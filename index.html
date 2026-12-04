@@ -155,16 +155,15 @@
       <textarea id="fMemo" placeholder="나만 보는 메모"></textarea>
     </div>
     <div class="watch-box">
-      <div class="watch-title">🔄 최신 정보 (선택)</div>
+      <div class="watch-title">🔄 최신 정보</div>
+      <div class="help" style="margin:-4px 0 10px">이 공간의 소식을 <b>청년몽땅정보통</b>에서 먼저 찾고, 없으면 <b>공식 홈페이지</b>에서 찾아요.</div>
       <div class="field">
-        <label>찾을 공간 이름 또는 키워드</label>
-        <input id="fKeyword" placeholder="예: 서울청년센터 성북, 청년 월세">
-        <div class="help">넣으면 <b>청년몽땅정보통</b>에서 먼저 찾고, 없으면 아래 공식 홈페이지에서 찾아요.</div>
+        <label>찾을 이름 (비우면 제목으로 찾아요)</label>
+        <input id="fKeyword" placeholder="예: 서울청년센터 성북">
       </div>
       <div class="field">
-        <label>공식 홈페이지 또는 목록 페이지 주소</label>
+        <label>공식 홈페이지 (비우면 위쪽 링크를 써요)</label>
         <input id="fWatch" type="url" placeholder="공지사항·프로그램 목록 페이지면 더 정확해요">
-        <div class="help">키워드 없이 이 칸만 채우면 이 페이지의 최신 글만 불러와요.</div>
       </div>
       <label class="check"><input type="checkbox" id="fWatchOn" checked> 🔄 최신 정보 불러오기에 포함</label>
     </div>
@@ -208,11 +207,6 @@
       <label>제미나이 모델 이름</label>
       <input id="sModel" placeholder="gemini-3.5-flash-lite">
       <div class="help">비워 두면 무료로 쓸 수 있는 모델을 차례로 시도해요. 오류가 나면 Google AI Studio에서 무료 모델 이름을 확인해 넣어 주세요.</div>
-    </div>
-    <div class="field">
-      <label>빠른 연결</label>
-      <button class="ghost" id="presetBtn" style="width:100%">청년몽땅정보통 연결하기 (청년지원정보 + 공지사항)</button>
-      <div class="help">카드 2개를 만들고 바로 최신 정보를 불러와요.</div>
     </div>
     <div class="status hidden" id="settingsStatus"></div>
     <div class="modal-actions">
@@ -391,18 +385,22 @@ function cardHTML(i) {
 }
 
 const MONTH = 30 * 24 * 60 * 60 * 1000;
-const isWatched = (i) => !!(i.watchUrl || i.watchKeyword);
-const isOn = (i) => isWatched(i) && i.watchOn !== false;
+const SPACE_CATS = ["청년 공간", "센터"];
+const keywordOf = (i) => (i.watchKeyword || i.title || "").trim();
+const homeOf = (i) => i.watchUrl || (/youth\.seoul\.go\.kr/.test(i.url || "") ? "" : (i.url || ""));
+const isWatched = (i) => !!keywordOf(i);
+// 처음엔 청년 공간·센터 카드만 켜져 있고, 나머지는 선택 창에서 켜면 돼요
+const isOn = (i) => i.watchOn === true || (i.watchOn === undefined && SPACE_CATS.includes(i.category));
 const isDue = (i) => !i.latestCheckedAt || Date.now() - i.latestCheckedAt > MONTH;
 
 function latestHTML(i) {
-  if (!isWatched(i)) return "";
-  const src = i.latestSourceUrl || i.watchUrl;
+  if (!isOn(i) && !(i.latest || []).length && !i.latestError) return "";
+  const src = i.latestSourceUrl || homeOf(i);
   const list = i.latest || [];
   const when = i.latestCheckedAt ? new Date(i.latestCheckedAt).toLocaleDateString("ko-KR") + " 확인" : "아직 불러오지 않음";
   return `<div class="latest">
-    <div class="latest-head"><b>🆕 최신 정보${i.watchOn === false ? " (꺼짐)" : ""}</b><span>${when}</span></div>
-    ${i.watchKeyword ? `<div class="when">🔎 ${esc(i.watchKeyword)}${i.latestSource ? ` · 출처: ${esc(i.latestSource)}` : ""}</div>` : ""}
+    <div class="latest-head"><b>🆕 최신 정보${isOn(i) ? "" : " (꺼짐)"}</b><span>${when}</span></div>
+    ${i.latestSource ? `<div class="when">출처: ${esc(i.latestSource)}</div>` : ""}
     ${i.latestError ? `<div class="when">⚠️ ${esc(i.latestError)}</div>` : ""}
     ${list.length ? `<ul>${list.map(x => `<li>${x.isNew ? `<span class="new">NEW</span>` : ""}${/^https:\/\//.test(x.link || "") ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)}${x.date || x.info ? `<br><span class="when">${esc([x.date, x.info].filter(Boolean).join(" · "))}</span>` : ""}</li>`).join("")}</ul>
       ${src ? `<div class="when" style="margin-top:4px"><a href="${esc(src)}" target="_blank" rel="noopener">출처 페이지 열기 →</a></div>` : ""}`
@@ -441,7 +439,7 @@ async function refreshItems(list) {
       await updateDoc(itemRef(it.id), {
         latest, latestCheckedAt: Date.now(), latestError: "",
         latestSource: String(r.source || "").slice(0, 30),
-        latestSourceUrl: /^https:\/\//.test(r.sourceUrl || "") ? r.sourceUrl : (it.watchUrl || ""),
+        latestSourceUrl: /^https:\/\//.test(r.sourceUrl || "") ? r.sourceUrl : homeOf(it),
       });
       ok++;
     } catch (e) {
@@ -455,11 +453,11 @@ async function refreshItems(list) {
   refreshing = false;
 }
 $("refreshAllBtn").onclick = () => {
-  const watched = items.filter(isWatched);
+  const watched = items.filter(isWatched).sort((a, b) => isOn(b) - isOn(a));
   if (!watched.length) { alert("최신 정보를 연결한 카드가 없어요. 카드의 '수정'에서 키워드나 홈페이지 주소를 넣어 주세요."); return; }
   $("selList").innerHTML = watched.map(i => `<label class="sel-item">
       <input type="checkbox" data-id="${i.id}" ${isOn(i) ? "checked" : ""}>
-      <span>${esc(i.title || i.watchKeyword || i.watchUrl)}
+      <span>${esc(i.title || keywordOf(i))} <small style="display:inline">· ${esc(i.category || "")}</small>
         <small>${i.latestCheckedAt ? new Date(i.latestCheckedAt).toLocaleDateString("ko-KR") + " 확인" : "아직 안 불러옴"}${isDue(i) ? " · 🔴 한 달 지남" : ""}</small></span>
     </label>`).join("");
   show($("selectModal"));
@@ -486,7 +484,6 @@ const MONGTTANG = [
 ];
 
 async function fetchLatest(it) {
-  if (!it.watchKeyword) return callGemini(latestPrompt(it.watchUrl));
   try {
     // 1차: 구글 검색 + 페이지 읽기
     return await callGemini(keywordPrompt(it, true), [{ google_search: {} }, { url_context: {} }]);
@@ -498,13 +495,13 @@ async function fetchLatest(it) {
 }
 
 function keywordPrompt(it, canSearch) {
-  const kw = it.watchKeyword, home = it.watchUrl;
-  return `"${kw}" 관련 최신 소식(공지·프로그램·모집·정책) 5개를 찾아줘.
+  const kw = keywordOf(it), home = homeOf(it);
+  return `"${kw}"(청년 공간·기관 또는 정보 이름)의 최신 소식(공지·프로그램·모집·행사) 5개를 찾아줘.
 
 1단계 — 청년몽땅정보통(youth.seoul.go.kr)에서 찾기:
 - 이 페이지들을 읽어: ${MONGTTANG.join(" , ")}
 ${canSearch ? `- 구글 검색으로 "site:youth.seoul.go.kr ${kw}"도 찾아봐.` : ""}
-- "${kw}"와 직접 관련된 글만 골라. 상관없는 글은 넣지 마.
+- "${kw}"가 운영·주최하거나 "${kw}"에서 열리는 글만 골라. 상관없는 다른 기관 글은 넣지 마.
 
 2단계 — 1단계에서 관련 글이 하나도 없을 때만:
 ${home ? `- 공식 홈페이지 ${home} 를 읽고 최신 공지·프로그램 글을 찾아.` : canSearch ? `- 구글 검색으로 "${kw}"의 공식 홈페이지를 찾아서 최신 공지·프로그램 글을 찾아.` : `- 찾을 곳이 없으면 빈 목록으로 답해.`}
@@ -520,42 +517,7 @@ ${home ? `- 공식 홈페이지 ${home} 를 읽고 최신 공지·프로그램 �
 {"source": "청년몽땅정보통" 또는 "공식 홈페이지", "sourceUrl": "찾은 페이지 주소", "items": [{"title": "", "date": "", "info": "", "link": ""}]}`;
 }
 
-function latestPrompt(url) {
-  return `다음 목록 페이지를 읽고, 가장 최근에 올라온 게시물 5개를 알려줘.
-링크: ${url}
 
-- 상단 고정 안내글(이용 가이드 등)은 빼고, 실제 공지·모집·정책 글만 골라.
-- 등록일이 있으면 등록일 기준 최신순, 없으면 페이지에 보이는 순서대로.
-- date: 등록일 또는 모집기간·일시 (페이지에 있는 그대로, 없으면 빈 문자열)
-- info: 대상·모집 내용 등 한 줄 (20자 안팎, 모르면 빈 문자열)
-
-아래 JSON 형식으로만 답해. 다른 말은 쓰지 마.
-{"items": [{"title": "게시물 제목", "date": "", "info": ""}]}
-페이지를 읽을 수 없으면 {"error": "읽을 수 없음"} 이라고만 답해.`;
-}
-
-$("presetBtn").onclick = async () => {
-  if (!settings.geminiKey) return setStatus("settingsStatus", "먼저 제미나이 API 키를 저장해 주세요.", true);
-  const presets = [
-    { title: "청년몽땅정보통 · 청년지원정보", category: "행사·프로그램", url: "https://youth.seoul.go.kr/infoData/sprtInfo/list.do?key=2309130006",
-      summary: "서울 곳곳의 청년 프로그램·모집 소식 모음", tags: ["청년몽땅정보통", "프로그램"] },
-    { title: "청년몽땅정보통 · 공지사항", category: "청년 정책", url: "https://youth.seoul.go.kr/bbs/list.do?key=2303300002&sc_bbsCtgrySn=2304110001",
-      summary: "서울시 청년정책 공지·모집공고", tags: ["청년몽땅정보통", "공지"] },
-  ];
-  $("presetBtn").disabled = true;
-  try {
-    for (const p of presets) {
-      if (items.some(i => i.watchUrl === p.url)) continue;
-      await addDoc(collection(db, "users", user.uid, "items"), {
-        ...p, watchUrl: p.url, memo: "", image: "", favorite: false, createdAt: serverTimestamp(),
-      });
-    }
-    closeModal("settingsModal");
-    await new Promise(r => setTimeout(r, 800)); // 목록에 반영될 때까지 잠깐 대기
-    refreshItems(items.filter(i => presets.some(p => p.url === i.watchUrl)));
-  } catch (e) { setStatus("settingsStatus", "연결 오류: " + (e.code || e.message), true); }
-  $("presetBtn").disabled = false;
-};
 
 $("search").oninput = render;
 const itemRef = (id) => doc(db, "users", user.uid, "items", id);
@@ -577,7 +539,7 @@ function openItem(it) {
   $("fImage").value = it?.image || "";
   $("fWatch").value = it?.watchUrl || "";
   $("fKeyword").value = it?.watchKeyword || "";
-  $("fWatchOn").checked = it ? it.watchOn !== false : true;
+  $("fWatchOn").checked = it ? isOn(it) : true;
   $("fFav").checked = !!it?.favorite;
   show($("autoStatus"), false);
   show($("itemModal"));
