@@ -426,7 +426,13 @@ async function refreshItems(list) {
     const it = list[n];
     bar.textContent = `최신 정보 불러오는 중… (${n + 1}/${list.length}) ${it.title || ""}`;
     try {
-      const r = await fetchLatest(it);
+      const t0 = Date.now();
+      let label = "";
+      const tick = setInterval(() => {
+        bar.textContent = `🔄 (${n + 1}/${list.length}) ${it.title || ""} — ${label} (${Math.round((Date.now() - t0) / 1000)}초)`;
+      }, 1000);
+      let r;
+      try { r = await fetchLatest(it, (t) => { label = t; }); } finally { clearInterval(tick); }
       const before = new Set((it.latest || []).map(x => x.title));
       const first = !(it.latest || []).length;
       const latest = (Array.isArray(r.items) ? r.items : []).slice(0, 5).map(x => ({
@@ -485,8 +491,9 @@ const mongttangUrl = (kw) =>
 
 const stopErr = (e) => /API 키|사용량/.test(e.message);
 
-async function fetchLatest(it) {
+async function fetchLatest(it, step = () => {}) {
   const kw = keywordOf(it), home = homeOf(it);
+  step("청년몽땅정보통 검색 중");
 
   // 1단계: 청년몽땅정보통에서 공간 이름으로 검색
   const mUrl = mongttangUrl(kw);
@@ -496,6 +503,7 @@ async function fetchLatest(it) {
   } catch (e) { if (stopErr(e)) throw e; }
 
   // 2단계: 없으면 공식 홈페이지
+  step("청년몽땅정보통에 없어서 공식 홈페이지 확인 중");
   if (home) {
     const r = await callGemini(latestPrompt(kw, home, "공식 홈페이지"));
     return { ...r, source: "공식 홈페이지", sourceUrl: r.sourceUrl || home };
@@ -527,11 +535,22 @@ async function callGemini(prompt, tools = [{ url_context: {} }]) {
   const models = settings.model ? [settings.model] : DEFAULT_MODELS;
   let lastErr = "";
   for (const model of models) {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 60000); // 60초 넘으면 포기
+    let res;
+    try {
+      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      signal: ctrl.signal,
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": settings.geminiKey },
       body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], tools }),
     });
+    } catch (e) {
+      clearTimeout(timer);
+      if (e.name === "AbortError") throw new Error("1분 넘게 응답이 없어서 건너뛰었어요");
+      throw new Error("인터넷 연결 오류: " + e.message);
+    }
+    clearTimeout(timer);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       lastErr = data?.error?.message || res.status;
