@@ -41,6 +41,22 @@
   .card h3 a:hover { text-decoration: underline; }
   .summary { margin: 0; padding-left: 18px; font-size: 14px; color: #333; line-height: 1.5; }
   .memo { background: #fffbea; border-radius: 8px; padding: 8px 10px; font-size: 13px; white-space: pre-wrap; line-height: 1.5; }
+  .latest { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 13px; line-height: 1.5; }
+  .latest-head { display: flex; justify-content: space-between; color: var(--sub); font-size: 12px; margin-bottom: 4px; }
+  .latest-head b { color: var(--ink); font-size: 13px; }
+  .latest ul { margin: 0; padding-left: 16px; }
+  .latest li { margin: 2px 0; }
+  .latest .when { color: var(--sub); font-size: 12px; }
+  .new { background: #e5484d; color: #fff; border-radius: 4px; font-size: 10px; padding: 0 4px; margin-right: 3px; font-weight: 700; vertical-align: 1px; }
+  .watch-box { border: 1px dashed var(--line); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+  .watch-title { font-weight: 600; font-size: 14px; margin-bottom: 8px; }
+  .sel-list { max-height: 50vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; }
+  .sel-item { display: flex; gap: 8px; align-items: flex-start; padding: 9px 10px; border-bottom: 1px solid var(--line); font-size: 14px; cursor: pointer; }
+  .sel-item:last-child { border-bottom: none; }
+  .sel-item small { display: block; color: var(--sub); font-size: 12px; }
+  .latest a { color: inherit; }
+  .refresh-bar { max-width: 1100px; margin: 8px auto 0; font-size: 13px; color: var(--point); }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #e5484d; margin-left: 4px; vertical-align: 2px; }
   .tags { display: flex; flex-wrap: wrap; gap: 4px; }
   .tag { border: none; background: #f0eee8; color: var(--sub); border-radius: 6px; padding: 2px 8px; font-size: 12px; }
   .actions { display: flex; gap: 6px; border-top: 1px solid var(--line); padding: 8px 10px; }
@@ -97,12 +113,14 @@
   <header>
     <div class="top">
       <h1>📚 청년 정보 아카이브</h1>
+      <button class="icon-btn" id="refreshAllBtn" title="연결한 링크에서 최신 정보 불러오기">🔄 최신 정보<span id="refreshDot"></span></button>
       <button class="icon-btn" id="settingsBtn" title="설정">⚙️</button>
       <button class="primary" id="addBtn">+ 추가</button>
     </div>
     <div class="search-row"><input id="search" type="search" placeholder="제목, 요약, 메모, 태그로 검색"></div>
     <div class="tabs" id="tabs"></div>
     <div class="filter-note hidden" id="tagNote"></div>
+    <div class="refresh-bar hidden" id="refreshBar"></div>
   </header>
   <main>
     <div class="grid" id="grid"></div>
@@ -136,11 +154,43 @@
       <label>메모 (AI로 보내지 않아요)</label>
       <textarea id="fMemo" placeholder="나만 보는 메모"></textarea>
     </div>
+    <div class="watch-box">
+      <div class="watch-title">🔄 최신 정보 (선택)</div>
+      <div class="field">
+        <label>찾을 공간 이름 또는 키워드</label>
+        <input id="fKeyword" placeholder="예: 서울청년센터 성북, 청년 월세">
+        <div class="help">넣으면 <b>청년몽땅정보통</b>에서 먼저 찾고, 없으면 아래 공식 홈페이지에서 찾아요.</div>
+      </div>
+      <div class="field">
+        <label>공식 홈페이지 또는 목록 페이지 주소</label>
+        <input id="fWatch" type="url" placeholder="공지사항·프로그램 목록 페이지면 더 정확해요">
+        <div class="help">키워드 없이 이 칸만 채우면 이 페이지의 최신 글만 불러와요.</div>
+      </div>
+      <label class="check"><input type="checkbox" id="fWatchOn" checked> 🔄 최신 정보 불러오기에 포함</label>
+    </div>
     <div class="field"><label>대표 이미지 주소 (자동으로 채워져요, 비워도 돼요)</label><input id="fImage"></div>
     <label class="check"><input type="checkbox" id="fFav"> 즐겨찾기</label>
     <div class="modal-actions">
       <button class="ghost" id="cancelItem">취소</button>
       <button class="primary" id="saveItem">저장</button>
+    </div>
+  </div>
+</div>
+
+<!-- 최신 정보 선택 창 -->
+<div class="modal-bg hidden" id="selectModal">
+  <div class="modal">
+    <h2>🔄 최신 정보 불러오기</h2>
+    <p class="help" style="margin-top:-6px">불러올 카드를 골라 주세요. 고른 상태는 다음에도 기억해요.</p>
+    <div class="row" style="margin-bottom:8px">
+      <button class="ghost" id="selAll">전체 선택</button>
+      <button class="ghost" id="selNone">전체 해제</button>
+      <button class="ghost" id="selDue">한 달 지난 것만</button>
+    </div>
+    <div class="sel-list" id="selList"></div>
+    <div class="modal-actions">
+      <button class="ghost" id="cancelSelect">닫기</button>
+      <button class="primary" id="runSelect">선택한 것 불러오기</button>
     </div>
   </div>
 </div>
@@ -158,6 +208,11 @@
       <label>제미나이 모델 이름</label>
       <input id="sModel" placeholder="gemini-3.5-flash-lite">
       <div class="help">비워 두면 무료로 쓸 수 있는 모델을 차례로 시도해요. 오류가 나면 Google AI Studio에서 무료 모델 이름을 확인해 넣어 주세요.</div>
+    </div>
+    <div class="field">
+      <label>빠른 연결</label>
+      <button class="ghost" id="presetBtn" style="width:100%">청년몽땅정보통 연결하기 (청년지원정보 + 공지사항)</button>
+      <div class="help">카드 2개를 만들고 바로 최신 정보를 불러와요.</div>
     </div>
     <div class="status hidden" id="settingsStatus"></div>
     <div class="modal-actions">
@@ -273,6 +328,7 @@ function renderTabs() {
 
 function render() {
   renderTabs();
+  updateRefreshDot();
   const kw = $("search").value.trim().toLowerCase();
   let list = items;
   if (currentTab === "⭐ 즐겨찾기") list = list.filter(i => i.favorite);
@@ -302,6 +358,7 @@ function render() {
       const act = b.dataset.act;
       if (act === "star") await updateDoc(itemRef(id), { favorite: !it.favorite });
       if (act === "edit") openItem(it);
+      if (act === "refresh") refreshItems([it]);
       if (act === "del" && confirm(`"${it.title || it.url}"을(를) 삭제할까요? 되돌릴 수 없어요.`)) await deleteDoc(itemRef(id));
       if (act === "tag") { currentTag = b.dataset.tag; render(); window.scrollTo({ top: 0 }); }
     };
@@ -320,16 +377,185 @@ function cardHTML(i) {
       <div class="meta"><span class="badge" style="background:${lt};color:${dk}">${esc(i.category || "기타")}</span><span>${date}</span></div>
       <h3><a href="${esc(i.url)}" target="_blank" rel="noopener">${esc(i.title || i.url)}</a></h3>
       ${lines.length ? `<ul class="summary">${lines.map(l => `<li>${esc(l.replace(/^[-•·]\s*/, ""))}</li>`).join("")}</ul>` : ""}
+      ${latestHTML(i)}
       ${i.memo ? `<div class="memo">📝 ${esc(i.memo)}</div>` : ""}
       ${(i.tags || []).length ? `<div class="tags">${i.tags.map(t => `<button class="tag" data-act="tag" data-tag="${esc(t)}">#${esc(t)}</button>`).join("")}</div>` : ""}
     </div>
     <div class="actions">
       <button class="star ${i.favorite ? "on" : ""}" data-act="star" title="즐겨찾기">★</button>
+      ${isWatched(i) ? `<button data-act="refresh">🔄 최신 정보</button>` : ""}
       <button data-act="edit">수정</button>
       <button data-act="del">삭제</button>
     </div>
   </article>`;
 }
+
+const MONTH = 30 * 24 * 60 * 60 * 1000;
+const isWatched = (i) => !!(i.watchUrl || i.watchKeyword);
+const isOn = (i) => isWatched(i) && i.watchOn !== false;
+const isDue = (i) => !i.latestCheckedAt || Date.now() - i.latestCheckedAt > MONTH;
+
+function latestHTML(i) {
+  if (!isWatched(i)) return "";
+  const src = i.latestSourceUrl || i.watchUrl;
+  const list = i.latest || [];
+  const when = i.latestCheckedAt ? new Date(i.latestCheckedAt).toLocaleDateString("ko-KR") + " 확인" : "아직 불러오지 않음";
+  return `<div class="latest">
+    <div class="latest-head"><b>🆕 최신 정보${i.watchOn === false ? " (꺼짐)" : ""}</b><span>${when}</span></div>
+    ${i.watchKeyword ? `<div class="when">🔎 ${esc(i.watchKeyword)}${i.latestSource ? ` · 출처: ${esc(i.latestSource)}` : ""}</div>` : ""}
+    ${i.latestError ? `<div class="when">⚠️ ${esc(i.latestError)}</div>` : ""}
+    ${list.length ? `<ul>${list.map(x => `<li>${x.isNew ? `<span class="new">NEW</span>` : ""}${/^https:\/\//.test(x.link || "") ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)}${x.date || x.info ? `<br><span class="when">${esc([x.date, x.info].filter(Boolean).join(" · "))}</span>` : ""}</li>`).join("")}</ul>
+      ${src ? `<div class="when" style="margin-top:4px"><a href="${esc(src)}" target="_blank" rel="noopener">출처 페이지 열기 →</a></div>` : ""}`
+      : (i.latestError ? "" : `<div class="when">위쪽 🔄 최신 정보 버튼을 눌러 주세요.</div>`)}
+  </div>`;
+}
+
+function updateRefreshDot() {
+  const due = items.filter(isOn).some(isDue);
+  $("refreshDot").className = due ? "dot" : "";
+  $("refreshAllBtn").title = due ? "한 달 넘게 확인하지 않은 링크가 있어요" : "연결한 링크에서 최신 정보 불러오기";
+}
+
+let refreshing = false;
+async function refreshItems(list) {
+  if (refreshing) return;
+  if (!settings.geminiKey) { alert("먼저 ⚙️ 설정에서 제미나이 API 키를 저장해 주세요."); return; }
+  if (!list.length) { alert("불러올 카드가 없어요. 카드의 '수정'에서 키워드나 홈페이지 주소를 넣어 주세요."); return; }
+  refreshing = true;
+  const bar = $("refreshBar"); show(bar);
+  let ok = 0, newTotal = 0;
+  for (let n = 0; n < list.length; n++) {
+    const it = list[n];
+    bar.textContent = `최신 정보 불러오는 중… (${n + 1}/${list.length}) ${it.title || ""}`;
+    try {
+      const r = await fetchLatest(it);
+      const before = new Set((it.latest || []).map(x => x.title));
+      const first = !(it.latest || []).length;
+      const latest = (Array.isArray(r.items) ? r.items : []).slice(0, 5).map(x => ({
+        link: /^https:\/\//.test(x.link || "") && String(x.link).length < 400 ? x.link : "",
+        title: String(x.title || "").slice(0, 120), date: String(x.date || "").slice(0, 60), info: String(x.info || "").slice(0, 120),
+        isNew: !first && !before.has(String(x.title || "").slice(0, 120)),
+      })).filter(x => x.title);
+      if (!latest.length) throw new Error("목록을 찾지 못했어요");
+      newTotal += latest.filter(x => x.isNew).length;
+      await updateDoc(itemRef(it.id), {
+        latest, latestCheckedAt: Date.now(), latestError: "",
+        latestSource: String(r.source || "").slice(0, 30),
+        latestSourceUrl: /^https:\/\//.test(r.sourceUrl || "") ? r.sourceUrl : (it.watchUrl || ""),
+      });
+      ok++;
+    } catch (e) {
+      await updateDoc(itemRef(it.id), { latestError: e.message.slice(0, 120), latestCheckedAt: Date.now() }).catch(() => {});
+      if (/사용량/.test(e.message)) { bar.textContent = e.message; break; }
+    }
+    if (n < list.length - 1) await new Promise(r => setTimeout(r, 4000)); // 무료 사용량 보호용 쉬는 시간
+  }
+  if (!/사용량/.test(bar.textContent)) bar.textContent = `완료! ${ok}/${list.length}곳 확인, 새 글 ${newTotal}개`;
+  setTimeout(() => show(bar, false), 6000);
+  refreshing = false;
+}
+$("refreshAllBtn").onclick = () => {
+  const watched = items.filter(isWatched);
+  if (!watched.length) { alert("최신 정보를 연결한 카드가 없어요. 카드의 '수정'에서 키워드나 홈페이지 주소를 넣어 주세요."); return; }
+  $("selList").innerHTML = watched.map(i => `<label class="sel-item">
+      <input type="checkbox" data-id="${i.id}" ${isOn(i) ? "checked" : ""}>
+      <span>${esc(i.title || i.watchKeyword || i.watchUrl)}
+        <small>${i.latestCheckedAt ? new Date(i.latestCheckedAt).toLocaleDateString("ko-KR") + " 확인" : "아직 안 불러옴"}${isDue(i) ? " · 🔴 한 달 지남" : ""}</small></span>
+    </label>`).join("");
+  show($("selectModal"));
+};
+const selBoxes = () => [...$("selList").querySelectorAll("input[type=checkbox]")];
+$("selAll").onclick = () => selBoxes().forEach(b => b.checked = true);
+$("selNone").onclick = () => selBoxes().forEach(b => b.checked = false);
+$("selDue").onclick = () => selBoxes().forEach(b => b.checked = isDue(items.find(i => i.id === b.dataset.id) || {}));
+$("cancelSelect").onclick = () => closeModal("selectModal");
+$("runSelect").onclick = async () => {
+  const boxes = selBoxes();
+  for (const b of boxes) {
+    const it = items.find(i => i.id === b.dataset.id);
+    if (it && isOn(it) !== b.checked) await updateDoc(itemRef(it.id), { watchOn: b.checked }).catch(() => {});
+  }
+  const ids = boxes.filter(b => b.checked).map(b => b.dataset.id);
+  closeModal("selectModal");
+  refreshItems(items.filter(i => ids.includes(i.id)));
+};
+
+const MONGTTANG = [
+  "https://youth.seoul.go.kr/infoData/sprtInfo/list.do?key=2309130006",
+  "https://youth.seoul.go.kr/bbs/list.do?key=2303300002&sc_bbsCtgrySn=2304110001",
+];
+
+async function fetchLatest(it) {
+  if (!it.watchKeyword) return callGemini(latestPrompt(it.watchUrl));
+  try {
+    // 1차: 구글 검색 + 페이지 읽기
+    return await callGemini(keywordPrompt(it, true), [{ google_search: {} }, { url_context: {} }]);
+  } catch (e) {
+    if (/API 키/.test(e.message)) throw e;
+    // 검색 기능을 못 쓰면 페이지 읽기만으로 다시 시도
+    return callGemini(keywordPrompt(it, false));
+  }
+}
+
+function keywordPrompt(it, canSearch) {
+  const kw = it.watchKeyword, home = it.watchUrl;
+  return `"${kw}" 관련 최신 소식(공지·프로그램·모집·정책) 5개를 찾아줘.
+
+1단계 — 청년몽땅정보통(youth.seoul.go.kr)에서 찾기:
+- 이 페이지들을 읽어: ${MONGTTANG.join(" , ")}
+${canSearch ? `- 구글 검색으로 "site:youth.seoul.go.kr ${kw}"도 찾아봐.` : ""}
+- "${kw}"와 직접 관련된 글만 골라. 상관없는 글은 넣지 마.
+
+2단계 — 1단계에서 관련 글이 하나도 없을 때만:
+${home ? `- 공식 홈페이지 ${home} 를 읽고 최신 공지·프로그램 글을 찾아.` : canSearch ? `- 구글 검색으로 "${kw}"의 공식 홈페이지를 찾아서 최신 공지·프로그램 글을 찾아.` : `- 찾을 곳이 없으면 빈 목록으로 답해.`}
+
+규칙:
+- 최신순으로, 오래된(1년 넘은) 글은 빼.
+- date: 등록일 또는 모집기간·일시 (있는 그대로, 없으면 빈 문자열)
+- info: 대상·내용 한 줄 (20자 안팎)
+- link: 그 글의 실제 주소를 알면 넣고, 모르면 빈 문자열
+- 지어내지 마. 페이지에서 실제로 본 글만 넣어.
+
+아래 JSON 형식으로만 답해. 다른 말은 쓰지 마.
+{"source": "청년몽땅정보통" 또는 "공식 홈페이지", "sourceUrl": "찾은 페이지 주소", "items": [{"title": "", "date": "", "info": "", "link": ""}]}`;
+}
+
+function latestPrompt(url) {
+  return `다음 목록 페이지를 읽고, 가장 최근에 올라온 게시물 5개를 알려줘.
+링크: ${url}
+
+- 상단 고정 안내글(이용 가이드 등)은 빼고, 실제 공지·모집·정책 글만 골라.
+- 등록일이 있으면 등록일 기준 최신순, 없으면 페이지에 보이는 순서대로.
+- date: 등록일 또는 모집기간·일시 (페이지에 있는 그대로, 없으면 빈 문자열)
+- info: 대상·모집 내용 등 한 줄 (20자 안팎, 모르면 빈 문자열)
+
+아래 JSON 형식으로만 답해. 다른 말은 쓰지 마.
+{"items": [{"title": "게시물 제목", "date": "", "info": ""}]}
+페이지를 읽을 수 없으면 {"error": "읽을 수 없음"} 이라고만 답해.`;
+}
+
+$("presetBtn").onclick = async () => {
+  if (!settings.geminiKey) return setStatus("settingsStatus", "먼저 제미나이 API 키를 저장해 주세요.", true);
+  const presets = [
+    { title: "청년몽땅정보통 · 청년지원정보", category: "행사·프로그램", url: "https://youth.seoul.go.kr/infoData/sprtInfo/list.do?key=2309130006",
+      summary: "서울 곳곳의 청년 프로그램·모집 소식 모음", tags: ["청년몽땅정보통", "프로그램"] },
+    { title: "청년몽땅정보통 · 공지사항", category: "청년 정책", url: "https://youth.seoul.go.kr/bbs/list.do?key=2303300002&sc_bbsCtgrySn=2304110001",
+      summary: "서울시 청년정책 공지·모집공고", tags: ["청년몽땅정보통", "공지"] },
+  ];
+  $("presetBtn").disabled = true;
+  try {
+    for (const p of presets) {
+      if (items.some(i => i.watchUrl === p.url)) continue;
+      await addDoc(collection(db, "users", user.uid, "items"), {
+        ...p, watchUrl: p.url, memo: "", image: "", favorite: false, createdAt: serverTimestamp(),
+      });
+    }
+    closeModal("settingsModal");
+    await new Promise(r => setTimeout(r, 800)); // 목록에 반영될 때까지 잠깐 대기
+    refreshItems(items.filter(i => presets.some(p => p.url === i.watchUrl)));
+  } catch (e) { setStatus("settingsStatus", "연결 오류: " + (e.code || e.message), true); }
+  $("presetBtn").disabled = false;
+};
 
 $("search").oninput = render;
 const itemRef = (id) => doc(db, "users", user.uid, "items", id);
@@ -349,6 +575,9 @@ function openItem(it) {
   $("fTags").value = (it?.tags || []).join(", ");
   $("fMemo").value = it?.memo || "";
   $("fImage").value = it?.image || "";
+  $("fWatch").value = it?.watchUrl || "";
+  $("fKeyword").value = it?.watchKeyword || "";
+  $("fWatchOn").checked = it ? it.watchOn !== false : true;
   $("fFav").checked = !!it?.favorite;
   show($("autoStatus"), false);
   show($("itemModal"));
@@ -366,6 +595,9 @@ $("saveItem").onclick = async () => {
     tags: $("fTags").value.split(",").map(s => s.trim().replace(/^#/, "")).filter(Boolean),
     memo: $("fMemo").value.trim(),
     image: $("fImage").value.trim(),
+    watchUrl: $("fWatch").value.trim(),
+    watchKeyword: $("fKeyword").value.trim(),
+    watchOn: $("fWatchOn").checked,
     favorite: $("fFav").checked,
   };
   $("saveItem").disabled = true;
@@ -412,14 +644,17 @@ async function askGemini(url) {
   "image": "페이지의 대표 이미지(og:image) 주소, 모르면 빈 문자열"
 }
 페이지를 읽을 수 없으면 {"error": "읽을 수 없음"} 이라고만 답해.`;
+  return callGemini(prompt);
+}
 
+async function callGemini(prompt, tools = [{ url_context: {} }]) {
   const models = settings.model ? [settings.model] : DEFAULT_MODELS;
   let lastErr = "";
   for (const model of models) {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": settings.geminiKey },
-      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], tools: [{ url_context: {} }] }),
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], tools }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
