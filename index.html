@@ -415,13 +415,16 @@ function updateRefreshDot() {
 }
 
 let refreshing = false;
+const withTimeout = (p, ms = 15000) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("저장이 너무 오래 걸려요")), ms))]);
 async function refreshItems(list) {
   if (refreshing) return;
   if (!settings.geminiKey) { alert("먼저 ⚙️ 설정에서 제미나이 API 키를 저장해 주세요."); return; }
   if (!list.length) { alert("불러올 카드가 없어요. 카드의 '수정'에서 키워드나 홈페이지 주소를 넣어 주세요."); return; }
   refreshing = true;
   const bar = $("refreshBar"); show(bar);
-  let ok = 0, newTotal = 0;
+  let ok = 0, newTotal = 0, stopMsg = "";
+  const fails = [];
+  try {
   for (let n = 0; n < list.length; n++) {
     const it = list[n];
     bar.textContent = `최신 정보 불러오는 중… (${n + 1}/${list.length}) ${it.title || ""}`;
@@ -440,23 +443,30 @@ async function refreshItems(list) {
         title: String(x.title || "").slice(0, 120), date: String(x.date || "").slice(0, 60), info: String(x.info || "").slice(0, 120),
         isNew: !first && !before.has(String(x.title || "").slice(0, 120)),
       })).filter(x => x.title);
-      if (!latest.length) throw new Error("청년몽땅정보통과 공식 홈페이지에서 최신 글을 찾지 못했어요");
+      if (!latest.length) throw new Error("최신 글을 찾지 못했어요");
       newTotal += latest.filter(x => x.isNew).length;
-      await updateDoc(itemRef(it.id), {
+      await withTimeout(updateDoc(itemRef(it.id), {
         latest, latestCheckedAt: Date.now(), latestError: "",
         latestSource: String(r.source || "").slice(0, 30),
         latestSourceUrl: /^https:\/\//.test(r.sourceUrl || "") ? r.sourceUrl : homeOf(it),
-      });
+      }));
       ok++;
     } catch (e) {
-      await updateDoc(itemRef(it.id), { latestError: e.message.slice(0, 120), latestCheckedAt: Date.now() }).catch(() => {});
-      if (/사용량/.test(e.message)) { bar.textContent = e.message; break; }
+      const msg = String(e?.message || e);
+      fails.push(`${it.title || ""}: ${msg}`);
+      await withTimeout(updateDoc(itemRef(it.id), { latestError: msg.slice(0, 200), latestCheckedAt: Date.now() })).catch(() => {});
+      if (/사용량|API 키/.test(msg)) { stopMsg = msg; break; }
     }
     if (n < list.length - 1) await new Promise(r => setTimeout(r, 4000)); // 무료 사용량 보호용 쉬는 시간
   }
-  if (!/사용량/.test(bar.textContent)) bar.textContent = `완료! ${ok}/${list.length}곳 확인, 새 글 ${newTotal}개`;
-  setTimeout(() => show(bar, false), 6000);
-  refreshing = false;
+  } catch (e) {
+    stopMsg = "예상치 못한 오류: " + String(e?.message || e);
+  } finally {
+    refreshing = false;
+  }
+  bar.innerHTML = esc(stopMsg || `완료! ${ok}/${list.length}곳 확인, 새 글 ${newTotal}개`)
+    + (fails.length ? `<br><span style="color:#c0392b">⚠️ ${fails.map(esc).join("<br>⚠️ ")}</span>` : "")
+    + ` <button class="ghost" style="padding:2px 8px;margin-left:6px" onclick="this.parentElement.classList.add('hidden')">닫기</button>`;
 }
 $("refreshAllBtn").onclick = () => {
   const watched = items.filter(isWatched).sort((a, b) => isOn(b) - isOn(a));
@@ -493,24 +503,34 @@ const stopErr = (e) => /API 키|사용량/.test(e.message);
 
 async function fetchLatest(it, step = () => {}) {
   const kw = keywordOf(it), home = homeOf(it);
-  step("청년몽땅정보통 검색 중");
+  const notes = [];
+  const readFail = (r) => (r._urlStatus || []).length && r._urlStatus.every(x => !/SUCCESS/.test(x));
 
   // 1단계: 청년몽땅정보통에서 공간 이름으로 검색
+  step("청년몽땅정보통 검색 중");
   const mUrl = mongttangUrl(kw);
   try {
     const r = await callGemini(latestPrompt(kw, mUrl, "청년몽땅정보통 검색 결과"));
     if ((r.items || []).length) return { ...r, source: "청년몽땅정보통", sourceUrl: mUrl };
-  } catch (e) { if (stopErr(e)) throw e; }
+    notes.push(readFail(r) ? "청년몽땅정보통: 페이지를 열지 못함" : "청년몽땅정보통: 관련 글 없음");
+  } catch (e) {
+    if (stopErr(e)) throw e;
+    notes.push("청년몽땅정보통: " + e.message);
+  }
 
   // 2단계: 없으면 공식 홈페이지
-  step("청년몽땅정보통에 없어서 공식 홈페이지 확인 중");
-  if (home) {
-    const r = await callGemini(latestPrompt(kw, home, "공식 홈페이지"));
-    return { ...r, source: "공식 홈페이지", sourceUrl: r.sourceUrl || home };
+  step("공식 홈페이지 확인 중");
+  try {
+    const r = home
+      ? await callGemini(latestPrompt(kw, home, "공식 홈페이지"))
+      : await callGemini(latestPrompt(kw, "", "공식 홈페이지"), [{ google_search: {} }, { url_context: {} }]);
+    if ((r.items || []).length) return { ...r, source: "공식 홈페이지", sourceUrl: r.sourceUrl || home };
+    notes.push(readFail(r) ? "홈페이지: 페이지를 열지 못함" : "홈페이지: 관련 글 없음");
+  } catch (e) {
+    if (stopErr(e)) throw e;
+    notes.push("홈페이지: " + e.message);
   }
-  // 홈페이지 주소가 없으면 구글 검색으로 공식 홈페이지를 찾아서 읽기
-  const r = await callGemini(latestPrompt(kw, "", "공식 홈페이지"), [{ google_search: {} }, { url_context: {} }]);
-  return { ...r, source: "공식 홈페이지" };
+  throw new Error(notes.join(" / "));
 }
 
 function latestPrompt(kw, url, where) {
@@ -559,10 +579,15 @@ async function callGemini(prompt, tools = [{ url_context: {} }]) {
       if (res.status === 403 || /API key/i.test(lastErr)) throw new Error("API 키가 올바르지 않거나 이 주소에서 쓸 수 없게 막혀 있어요. 설정을 확인해 주세요.");
       throw new Error("제미나이 오류: " + lastErr);
     }
-    const text = (data.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
+    const cand = data.candidates?.[0] || {};
+    const urlStatus = (cand.urlContextMetadata?.urlMetadata || cand.url_context_metadata?.url_metadata || [])
+      .map(u => String(u.urlRetrievalStatus || u.url_retrieval_status || ""));
+    const text = (cand.content?.parts || []).map(p => p.text || "").join("");
     const m = text.match(/\{[\s\S]*\}/);
     if (!m) throw new Error("요약 결과를 이해하지 못했어요. 직접 입력해 주세요.");
-    const json = JSON.parse(m[0]);
+    let json;
+    try { json = JSON.parse(m[0]); } catch { throw new Error("제미나이 답을 이해하지 못했어요"); }
+    json._urlStatus = urlStatus;
     if (json.error) throw new Error("이 페이지는 읽을 수 없었어요 (로그인이 필요한 페이지일 수 있어요). 직접 입력해 주세요.");
     return json;
   }
